@@ -1,0 +1,94 @@
+name: Sync OctoFHIR CLI
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      checksum: ${{ steps.generate.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B scripts/test_sync.py
+      - name: Verify release assets and identify a new formula
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        id: generate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/sync.py
+          if [[ -n "$(git status --porcelain -- Formula/octofhir.rb)" ]]; then
+            echo "checksum=$(sha256sum Formula/octofhir.rb | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+
+  install:
+    needs: verify
+    if: needs.verify.outputs.checksum != ''
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reproduce the verified formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.verify.outputs.checksum }}
+        run: |
+          python3 scripts/sync.py
+          echo "$EXPECTED  Formula/octofhir.rb" | shasum -a 256 -c -
+      - name: Install from a temporary tap on a fresh runner without Rust
+        run: |
+          git add Formula/octofhir.rb
+          git -c user.name=Smoke -c user.email=smoke@example.invalid commit -m 'Local installation test'
+          brew_bin="$(command -v brew)"
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          if command -v cargo || command -v rustc || command -v octofhir; then exit 1; fi
+          "$brew_bin" tap octofhir/tap "$GITHUB_WORKSPACE"
+          "$brew_bin" install octofhir/tap/octofhir
+          "$brew_bin" test octofhir/tap/octofhir
+          binary="$("$brew_bin" --prefix octofhir/tap/octofhir)/bin/octofhir"
+          env -i HOME="$RUNNER_TEMP" PATH="" "$binary" --offline doctor --format json
+
+  publish:
+    needs: [verify, install]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Commit only the formula tested by the read-only jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ needs.verify.outputs.checksum }}
+        run: |
+          python3 scripts/sync.py
+          echo "$EXPECTED  Formula/octofhir.rb" | sha256sum -c -
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Formula/octofhir.rb
+          git diff --cached --check
+          git commit -m 'Update OctoFHIR CLI to the verified stable release'
+          git push origin HEAD:main
