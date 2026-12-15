@@ -4,15 +4,14 @@ This tap distributes the [OctoFHIR CLI](https://github.com/octofhir/fhir-toolbox
 
 ## Install
 
-The install command becomes available once the [first stable CLI release](https://github.com/octofhir/fhir-toolbox/releases?q=cli-v) has passed verification and the [sync workflow](https://github.com/octofhir/homebrew-tap/actions/workflows/sync.yml) has added `Formula/octofhir.rb`.
+If you already have an `octofhir` executable, check its location with `command -v octofhir` before installing. Avoid overwriting an existing installation.
 
 ```sh
 brew install octofhir/tap/octofhir
 octofhir --version
 octofhir --offline doctor --format json
+echo '{"resourceType":"Patient","active":true}' | octofhir --offline validate -
 ```
-
-If you already have an `octofhir` executable, check its location with `command -v octofhir` before installing. Avoid overwriting an existing installation.
 
 To update an existing Homebrew installation, run the following commands.
 
@@ -23,7 +22,7 @@ brew upgrade octofhir/tap/octofhir
 
 ## Release verification
 
-The workflow runs hourly and supports a manual run on the main branch. It selects the highest published stable `cli-vMAJOR.MINOR.PATCH` release in `octofhir/fhir-toolbox`. It ignores drafts, prereleases and the separate `v*` Toolbox releases.
+The [sync workflow](https://github.com/octofhir/homebrew-tap/actions/workflows/sync.yml) runs hourly and supports a manual run on the main branch. It selects the highest published stable `cli-vMAJOR.MINOR.PATCH` release in `octofhir/fhir-toolbox`. It ignores drafts, prereleases and the separate `v*` Toolbox releases.
 
 For an upgrade the generator checks the release URLs, file sizes and [GitHub asset digests](https://docs.github.com/en/rest/releases/assets) for SHA256SUMS and all four archives. Each archive must also match the corresponding entry in SHA256SUMS and contain the executable, LICENSE, NOTICE and README.md. The checks establish consistency with the upstream GitHub release. They do not independently authenticate its publisher.
 
